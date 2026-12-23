@@ -7,6 +7,7 @@ import { askOllama } from "./utils/ollama.js";
 import { parseLLMJson } from "./utils/parseJson.js";
 
 import { CandidateProfileSchema } from "./schemas/candidateProfile.schema.js";
+import { InterviewPlanSchema } from "./schemas/interviewPlan.schema.js";
 
 import {
     createInterview,
@@ -20,19 +21,10 @@ import { AnswerEvaluationSchema } from "./schemas/answerEvaluation.schema.js";
 import { generateOverallEvaluation } from "./utils/generateOverallEvaluation.js";
 
 import cors from "cors";
-import Groq from "groq-sdk";
+import { withGroqFallback } from "./utils/groqRequest.js";
 
 
 dotenv.config();
-
-
-// ============================================================
-// GROQ
-// ============================================================
-
-const groq = new Groq({
-    apiKey: process.env.GROQ_API_KEY
-});
 
 
 const app = express();
@@ -63,17 +55,14 @@ async function generateQuestionAudio(text) {
     }
 
 
-    const response = await groq.audio.speech.create({
-        model: "canopylabs/orpheus-v1-english",
-
-        voice:
-            process.env.GROQ_TTS_VOICE ||
-            "troy",
-
-        input: trimmedText,
-
-        response_format: "wav"
-    });
+    const response = await withGroqFallback(groq =>
+        groq.audio.speech.create({
+            model: "canopylabs/orpheus-v1-english",
+            voice: process.env.GROQ_TTS_VOICE || "troy",
+            input: trimmedText,
+            response_format: "wav"
+        })
+    );
 
 
     const audioBuffer = Buffer.from(
@@ -233,7 +222,8 @@ Use exactly this structure:
             const profileResponse =
                 await askOllama(
                     profilePrompt,
-                    resumeText
+                    resumeText,
+                    { json: true }
                 );
 
 
@@ -296,7 +286,7 @@ IMPORTANT:
 - Include practical and conceptual questions.
 - Avoid duplicate questions.
 
-Use this structure:
+Generate the json in this structure only and do not generate other than it:
 
 {
     "difficulty": "easy | medium | hard",
@@ -322,10 +312,10 @@ Use this structure:
 CANDIDATE PROFILE:
 
 ${JSON.stringify(
-    validatedProfile,
-    null,
-    2
-)}
+                validatedProfile,
+                null,
+                2
+            )}
 
 
 JOB DESCRIPTION:
@@ -337,7 +327,8 @@ ${jobDescription}
             const planResponse =
                 await askOllama(
                     plannerSystemPrompt,
-                    plannerUserPrompt
+                    plannerUserPrompt,
+                    { json: true }
                 );
 
 
@@ -346,8 +337,8 @@ ${jobDescription}
             // --------------------------------
 
             const interviewPlan =
-                parseLLMJson(
-                    planResponse
+                InterviewPlanSchema.parse(
+                    parseLLMJson(planResponse)
                 );
 
 
@@ -428,7 +419,7 @@ async function generateQuestion(
     if (
         !currentTopic ||
         questionNumber >
-            interview.totalQuestions
+        interview.totalQuestions
     ) {
 
         return null;
@@ -459,10 +450,10 @@ Rules:
 CANDIDATE PROFILE:
 
 ${JSON.stringify(
-    interview.candidateProfile,
-    null,
-    2
-)}
+        interview.candidateProfile,
+        null,
+        2
+    )}
 
 
 JOB DESCRIPTION:
@@ -473,22 +464,22 @@ ${interview.jobDescription}
 INTERVIEW PLAN:
 
 ${JSON.stringify(
-    interview.interviewPlan,
-    null,
-    2
-)}
+        interview.interviewPlan,
+        null,
+        2
+    )}
 
 
 PREVIOUS QUESTIONS AND ANSWERS:
 
 ${JSON.stringify(
-    interview.answers.map(a => ({
-        question: a.question,
-        answer: a.answer
-    })),
-    null,
-    2
-)}
+        interview.answers.map(a => ({
+            question: a.question,
+            answer: a.answer
+        })),
+        null,
+        2
+    )}
 
 
 CURRENT TOPIC:
@@ -627,9 +618,7 @@ async function triggerBackgroundQuestionGeneration(
 
 
     const nextQNum =
-        currentQNum +
-        1 +
-        interview.questionBuffer.length;
+        currentQNum + 1
 
 
     if (
@@ -664,17 +653,8 @@ async function triggerBackgroundQuestionGeneration(
             questionObj.question
         ) {
 
-            const expectedNext =
-                (
-                    interview.currentQuestion
-                        ?.questionNumber || 0
-                ) + 1;
-
 
             if (
-                questionObj.questionNumber ===
-                    expectedNext &&
-
                 interview.questionBuffer
                     .length === 0
             ) {
@@ -944,7 +924,7 @@ app.post(
             // Evaluate answer
             // ------------------------------------------
 
-const answerEvaluationPrompt = `
+            const answerEvaluationPrompt = `
 You are an expert technical interview evaluator.
 
 Evaluate the candidate's answer to the interview question.
@@ -957,8 +937,8 @@ errors that are not the candidate's actual mistakes.
 Candidate profile:
 
 ${JSON.stringify(
-    interview.candidateProfile
-)}
+                interview.candidateProfile
+            )}
 
 Interview question:
 
@@ -1070,7 +1050,8 @@ Rules:
             const evaluatorText =
                 await askOllama(
                     "You are an expert technical interview evaluator.",
-                    answerEvaluationPrompt
+                    answerEvaluationPrompt,
+                    { json: true }
                 );
 
 

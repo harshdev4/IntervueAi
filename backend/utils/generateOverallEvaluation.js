@@ -76,7 +76,8 @@ Rules:
 
     const response = await askOllama(
         systemPrompt,
-        userPrompt
+        userPrompt,
+        { json: true }
     );
 
     const parsed = parseLLMJson(response);

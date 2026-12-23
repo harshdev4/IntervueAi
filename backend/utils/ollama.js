@@ -1,32 +1,30 @@
-import axios from "axios";
+import { withGroqFallback } from "./groqRequest.js";
 
-export const askOllama = async (systemPrompt, userPrompt) => {
+const generateContent = (groq, systemPrompt, userPrompt, jsonMode) =>
+    groq.chat.completions.create({
+        "messages": [
+            { role: 'system', content: systemPrompt },
+            { "role": "user", "content": userPrompt }
+        ],
+        "model": "openai/gpt-oss-20b",
+        "temperature": 1,
+        "max_completion_tokens": 2048,
+        "top_p": 1,
+        "stream": false,
+        "reasoning_effort": "medium",
+        "stop": null,
+        ...(jsonMode ? { response_format: { type: "json_object" } } : {})
+    });
 
-    const response = await axios.post(
-        "https://ollama.com/api/chat",
-        {
-            model: "gemma4:31b-cloud",
-
-            messages: [
-                {
-                    role: "system",
-                    content: systemPrompt
-                },
-                {
-                    role: "user",
-                    content: userPrompt
-                }
-            ],
-
-            stream: false
-        },
-        {
-            headers: {
-                Authorization: `Bearer ${process.env.OLLAMA_API_KEY}`,
-                "Content-Type": "application/json"
-            }
-        }
+export const askOllama = async (systemPrompt, userPrompt, options = {}) => {
+    const response = await withGroqFallback(
+        groq => generateContent(groq, systemPrompt, userPrompt, options.json === true)
     );
 
-    return response.data.message.content;
+    const content = response.choices[0]?.message?.content;
+    if (typeof content !== "string" || !content.trim()) {
+        throw new Error("Groq returned an empty response");
+    }
+
+    return content;
 };
